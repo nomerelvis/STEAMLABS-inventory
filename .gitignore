@@ -1,0 +1,11 @@
+﻿node_modules/
+dist/
+build/
+.gradle/
+playwright-report/
+test-results/
+.env
+.env.*
+!.env.example
+*.log
+my-app/log.txt

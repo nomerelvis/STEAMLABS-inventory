@@ -1,0 +1,11 @@
+spring:
+  config:
+    activate:
+      on-profile: prod
+logging:
+  level:
+    org.springframework.security: WARN
+    org.hibernate.SQL: WARN
+springdoc:
+  swagger-ui:
+    enabled: false
