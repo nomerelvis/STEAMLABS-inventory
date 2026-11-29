@@ -6,6 +6,7 @@ import com.ims.stockmanagement.events.EventRepository;
 import com.ims.stockmanagement.events.EventStatus;
 import com.ims.stockmanagement.loans.LoanRepository;
 import com.ims.stockmanagement.loans.LoanStatus;
+import com.ims.stockmanagement.notifications.NotificationRepository;
 import com.ims.stockmanagement.reimbursements.ReimbursementRepository;
 import com.ims.stockmanagement.reimbursements.ReimbursementStatus;
 import com.ims.stockmanagement.stock.StockLevelRepository;
@@ -24,6 +25,7 @@ public class ReportsService {
     private final EventRepository events;
     private final EventEquipmentRepository eventEquipment;
     private final ReimbursementRepository reimbursements;
+    private final NotificationRepository notifications;
 
     public ReportsService(
             ItemRepository items,
@@ -31,13 +33,15 @@ public class ReportsService {
             LoanRepository loans,
             EventRepository events,
             EventEquipmentRepository eventEquipment,
-            ReimbursementRepository reimbursements) {
+            ReimbursementRepository reimbursements,
+            NotificationRepository notifications) {
         this.items = items;
         this.stockLevels = stockLevels;
         this.loans = loans;
         this.events = events;
         this.eventEquipment = eventEquipment;
         this.reimbursements = reimbursements;
+        this.notifications = notifications;
     }
 
     @Transactional(readOnly = true)
@@ -50,7 +54,12 @@ public class ReportsService {
                         .count(),
                 loans.countByStatus(LoanStatus.OVERDUE),
                 events.countByStatusAndStartsAtAfter(EventStatus.PLANNED, Instant.now()),
-                reimbursements.countByStatus(ReimbursementStatus.REQUESTED));
+                reimbursements.countByStatus(ReimbursementStatus.REQUESTED),
+                notifications.findTop5ByOrderByCreatedAtDesc().stream()
+                        .map(notification -> new ReportDtos.NotificationAlert(
+                                notification.getId(), notification.getSubject(),
+                                notification.getMessage(), notification.getCreatedAt()))
+                        .toList());
     }
 
     @Transactional(readOnly = true)

@@ -8,6 +8,7 @@ import com.ims.stockmanagement.common.ApiException;
 import com.ims.stockmanagement.common.PageResponse;
 import com.ims.stockmanagement.locations.Location;
 import com.ims.stockmanagement.locations.LocationRepository;
+import com.ims.stockmanagement.notifications.NotificationService;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,18 +25,21 @@ public class StockService {
     private final StockLevelRepository levels;
     private final StockMovementRepository movements;
     private final AppUserRepository users;
+    private final NotificationService notifications;
 
     public StockService(
             ItemRepository items,
             LocationRepository locations,
             StockLevelRepository levels,
             StockMovementRepository movements,
-            AppUserRepository users) {
+            AppUserRepository users,
+            NotificationService notifications) {
         this.items = items;
         this.locations = locations;
         this.levels = levels;
         this.movements = movements;
         this.users = users;
+        this.notifications = notifications;
     }
 
     @Transactional
@@ -44,6 +48,7 @@ public class StockService {
         Location destination = lockLocations(List.of(request.locationId())).getFirst();
         StockLevel level = findOrCreate(item, destination);
         level.change(request.quantity());
+        notifyIfLowStock(item, level);
         return saveMovement(item, null, destination, MovementType.RECEIVE, request.quantity(),
                 null, request.unitCost(), request.referenceId(), request.notes(), actor);
     }
@@ -54,6 +59,7 @@ public class StockService {
         Location source = lockLocations(List.of(request.locationId())).getFirst();
         StockLevel level = findOrCreate(item, source);
         level.change(-request.quantity());
+        notifyIfLowStock(item, level);
         return saveMovement(item, source, null, MovementType.ISSUE, request.quantity(),
                 null, null, request.referenceId(), request.notes(), actor);
     }
@@ -64,6 +70,7 @@ public class StockService {
         Location destination = lockLocations(List.of(request.locationId())).getFirst();
         StockLevel level = findOrCreate(item, destination);
         level.change(request.quantity());
+        notifyIfLowStock(item, level);
         return saveMovement(item, null, destination, MovementType.RETURN, request.quantity(),
                 null, null, request.referenceId(), request.notes(), actor);
     }
@@ -75,6 +82,7 @@ public class StockService {
         StockLevel level = findOrCreate(item, location);
         boolean increase = request.direction() == StockDtos.AdjustmentDirection.INCREASE;
         level.change(increase ? request.quantity() : -request.quantity());
+        if (!increase) notifyIfLowStock(item, level);
         return saveMovement(item,
                 increase ? null : location,
                 increase ? location : null,
@@ -102,6 +110,7 @@ public class StockService {
         StockLevel destinationLevel = findOrCreate(item, destination);
         sourceLevel.change(-request.quantity());
         destinationLevel.change(request.quantity());
+        notifyIfLowStock(item, sourceLevel);
         return saveMovement(item, source, destination, MovementType.TRANSFER, request.quantity(),
                 null, null, request.referenceId(), request.notes(), actor);
     }
@@ -169,6 +178,12 @@ public class StockService {
     private StockLevel findOrCreate(Item item, Location location) {
         return levels.lockByItemAndLocation(item.getId(), location.getId())
                 .orElseGet(() -> levels.saveAndFlush(new StockLevel(item, location, 0)));
+    }
+
+    private void notifyIfLowStock(Item item, StockLevel level) {
+        if (level.getQuantity() <= item.getReorderLevel()) {
+            notifications.lowStock(item.getName(), item.getSku(), level.getQuantity());
+        }
     }
 
     private StockDtos.MovementResponse saveMovement(

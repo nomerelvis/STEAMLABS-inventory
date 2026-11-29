@@ -59,6 +59,16 @@ export interface LocationDetail {
   items: InventoryItem[]
 }
 
+export interface StockLevelResponse {
+  itemId: number
+  itemName: string
+  sku: string
+  locationId: number
+  locationName: string
+  quantity: number
+  reorderLevel: number
+}
+
 export interface Loan {
   id: string
   itemName: string
@@ -114,6 +124,7 @@ export interface DashboardSummary {
   upcomingEventCount: number
   claimsAwaitingApproval: number
   recentMovements: StockMovement[]
+  recentAlerts: Array<{ id: string; subject: string; message: string; createdAt: string }>
 }
 
 export interface Page<T> {
@@ -134,6 +145,7 @@ export interface ItemInput {
   name: string
   sku: string
   category: string
+  type?: 'CONSUMABLE' | 'DURABLE'
   unit: string
   reorderLevel: number
 }
@@ -142,6 +154,7 @@ export interface MovementInput {
   itemId: string
   type: StockMovement['type']
   quantity: number
+  locationId?: string
   fromLocationId?: string
   toLocationId?: string
   reference: string
@@ -149,10 +162,11 @@ export interface MovementInput {
 
 export interface LoanInput {
   itemId: string
-  borrower: string
+  borrowerUserId?: string
   eventId?: string
+  issuedFromLocationId: string
   quantity: number
-  dueDate: string
+  dueAt: string
 }
 
 export interface ClaimDecision {
@@ -161,8 +175,10 @@ export interface ClaimDecision {
 }
 
 export interface UserInput {
-  name: string
+  username: string
   email: string
+  password: string
+  fullName: string
   role: Role
 }
 
@@ -174,7 +190,9 @@ export interface ApiRoutes {
   items: string
   item: (id: string) => string
   itemArchive: (id: string) => string
+  categories: string
   movements: string
+  stockLevels: string
   locations: string
   location: (id: string) => string
   loans: string
@@ -191,7 +209,7 @@ export interface ApiRoutes {
 }
 
 export interface InventoryApi {
-  login(email: string, password: string): Promise<Session>
+  login(username: string, password: string): Promise<Session>
   refresh(): Promise<Session>
   logout(): Promise<void>
   getDashboard(): Promise<DashboardSummary>

@@ -17,25 +17,24 @@ public class NotificationService {
     private final JavaMailSender mailSender;
     private final String senderAddress;
     private final String inventoryRecipient;
+    private final boolean emailEnabled;
 
     public NotificationService(
             NotificationRepository notifications,
             JavaMailSender mailSender,
             @Value("${spring.mail.username:}") String senderAddress,
-            @Value("${NOTIFICATION_EMAIL:}") String inventoryRecipient) {
+            @Value("${NOTIFICATION_EMAIL:}") String inventoryRecipient,
+            @Value("${app.notifications.email-enabled:false}") boolean emailEnabled) {
         this.notifications = notifications;
         this.mailSender = mailSender;
         this.senderAddress = senderAddress;
         this.inventoryRecipient = inventoryRecipient;
+        this.emailEnabled = emailEnabled;
     }
 
     @Async
     @Transactional
     public void lowStock(String itemName, String sku, int quantity) {
-        if (inventoryRecipient.isBlank()) {
-            LOGGER.warn("Low-stock notification was not sent because NOTIFICATION_EMAIL is unset.");
-            return;
-        }
         dispatch(inventoryRecipient, "Low stock: " + itemName,
                 "Stock for item " + sku + " is at or below its reorder level. Quantity: " + quantity);
     }
@@ -43,10 +42,6 @@ public class NotificationService {
     @Async
     @Transactional
     public void overdueLoan(String recipient, long loanId, String sku) {
-        if (recipient == null || recipient.isBlank()) {
-            LOGGER.warn("Overdue-loan notification was not sent because no recipient is configured.");
-            return;
-        }
         dispatch(recipient, "Overdue inventory loan",
                 "Loan " + loanId + " for item " + sku + " is overdue.");
     }
@@ -59,7 +54,14 @@ public class NotificationService {
     }
 
     private void dispatch(String recipient, String subject, String body) {
-        Notification notification = notifications.save(new Notification(recipient, "EMAIL", subject, body));
+        boolean hasEmailRecipient = recipient != null && !recipient.isBlank();
+        Notification notification = notifications.save(new Notification(
+                hasEmailRecipient ? recipient : "IN_APP",
+                emailEnabled && hasEmailRecipient ? "EMAIL" : "IN_APP",
+                subject, body));
+        if (!emailEnabled || !hasEmailRecipient) {
+            return;
+        }
         try {
             SimpleMailMessage message = new SimpleMailMessage();
             if (!senderAddress.isBlank()) {

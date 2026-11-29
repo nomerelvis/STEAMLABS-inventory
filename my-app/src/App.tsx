@@ -32,7 +32,7 @@ const navigation: NavEntry[] = [
 ]
 
 function AppLayout() {
-  const { user, signOut } = useAuth()
+  const { user, signOut, authBypass } = useAuth()
   const { toast } = useToast()
   const [menuOpen, setMenuOpen] = useState(false)
   const location = useLocation()
@@ -88,7 +88,9 @@ function AppLayout() {
                 <span>{user?.role.replaceAll('_', ' ').toLowerCase()}</span>
               </span>
             </div>
-            <Button variant="ghost" onClick={handleSignOut}>Sign out</Button>
+            {authBypass
+              ? <p className="nav-caption">Local development auth bypass</p>
+              : <Button variant="ghost" onClick={handleSignOut}>Sign out</Button>}
           </div>
         </aside>
         {menuOpen && <button className="sidebar-backdrop" aria-label="Close navigation" onClick={() => setMenuOpen(false)} />}
@@ -108,7 +110,7 @@ function AppLayout() {
 }
 
 const loginSchema = z.object({
-  email: z.string().email('Enter a valid email address.'),
+  username: z.string().trim().min(1, 'Enter your username.'),
   password: z.string().min(1, 'Enter your password.'),
 })
 type LoginValues = z.infer<typeof loginSchema>
@@ -120,7 +122,7 @@ function LoginPage() {
   const navigate = useNavigate()
   const form = useForm<LoginValues>({
     resolver: zodResolver(loginSchema),
-    defaultValues: { email: '', password: '' },
+    defaultValues: { username: '', password: '' },
   })
 
   if (loading) return <div className="screen-center" role="status"><Spinner label="Checking your session" /></div>
@@ -128,7 +130,7 @@ function LoginPage() {
   async function submit(values: LoginValues) {
     setError(null)
     try {
-      await signIn(values.email, values.password)
+      await signIn(values.username, values.password)
       const state = location.state as { from?: string } | null
       navigate(state?.from ?? '/', { replace: true })
     } catch (cause) {
@@ -153,8 +155,8 @@ function LoginPage() {
             <Alert tone="danger" title="Unable to sign in">{error ?? sessionError}</Alert>
           )}
           <form className="form-stack" onSubmit={form.handleSubmit(submit)} noValidate>
-            <Field label="Work email" required error={form.formState.errors.email?.message}>
-              <Input type="email" autoComplete="username" {...form.register('email')} />
+            <Field label="Username" required error={form.formState.errors.username?.message}>
+              <Input autoComplete="username" {...form.register('username')} />
             </Field>
             <Field label="Password" required error={form.formState.errors.password?.message}>
               <Input type="password" autoComplete="current-password" {...form.register('password')} />
@@ -183,12 +185,14 @@ const eventRoles: Role[] = ['ADMIN', 'EVENTS_OFFICER']
 const reportRoles: Role[] = ['ADMIN', 'STORE_KEEPER', 'EVENTS_OFFICER']
 
 export function App() {
+  const { authBypass } = useAuth()
+
   return (
     <ThemeProvider className="app-theme">
       <ToastProvider>
         <Suspense fallback={<div className="screen-center" role="status"><Spinner label="Loading page" /></div>}>
           <Routes>
-            <Route path="/login" element={<LoginPage />} />
+            <Route path="/login" element={authBypass ? <Navigate to="/" replace /> : <LoginPage />} />
             <Route path="/forbidden" element={<ForbiddenPage />} />
             <Route element={<ProtectedRoute />}>
               <Route element={<AppLayout />}>

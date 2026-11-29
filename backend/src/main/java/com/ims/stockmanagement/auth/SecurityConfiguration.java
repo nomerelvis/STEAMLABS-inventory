@@ -1,6 +1,7 @@
 package com.ims.stockmanagement.auth;
 
 import java.util.Arrays;
+import java.util.List;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -23,15 +24,22 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 @Configuration
 public class SecurityConfiguration {
     private final JwtAuthenticationFilter jwtFilter;
-    private final String frontendOrigin;
+    private final List<String> allowedOrigins;
     private final ObjectMapper objectMapper;
 
     public SecurityConfiguration(
             JwtAuthenticationFilter jwtFilter,
-            @Value("${security.frontend-origin:}") String frontendOrigin,
+            @Value("${app.security.cors.allowed-origins:}") String configuredOrigins,
             ObjectMapper objectMapper) {
         this.jwtFilter = jwtFilter;
-        this.frontendOrigin = frontendOrigin;
+        this.allowedOrigins = Arrays.stream(configuredOrigins.split(","))
+                .map(String::trim)
+                .filter(origin -> !origin.isEmpty())
+                .distinct()
+                .toList();
+        if (allowedOrigins.contains("*")) {
+            throw new IllegalArgumentException("CORS_ALLOWED_ORIGINS must not contain a wildcard origin.");
+        }
         this.objectMapper = objectMapper;
     }
 
@@ -71,12 +79,11 @@ public class SecurityConfiguration {
     @Bean
     CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        if (!frontendOrigin.isBlank()) {
-            configuration.setAllowedOrigins(Arrays.asList(frontendOrigin));
-            configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "OPTIONS"));
-            configuration.setAllowedHeaders(Arrays.asList("Authorization", "Content-Type", "Accept"));
-            configuration.setAllowCredentials(true);
-        }
+        configuration.setAllowedOrigins(allowedOrigins);
+        configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
+        configuration.setAllowedHeaders(Arrays.asList("Authorization", "Content-Type", "Accept"));
+        configuration.setAllowCredentials(true);
+        configuration.setMaxAge(3600L);
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/api/**", configuration);
         return source;

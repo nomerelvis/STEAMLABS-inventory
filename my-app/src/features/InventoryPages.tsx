@@ -39,12 +39,12 @@ import type {
   Location,
   LocationDetail,
   EventDetail,
-  Role,
   MovementInput,
   Page,
   ReimbursementClaim,
   StockMovement,
   User,
+  UserInput,
 } from '../api/types'
 import { StatusBadge } from '../components/StatusBadge'
 
@@ -192,6 +192,7 @@ const itemSchema = z.object({
   name: z.string().trim().min(2, 'Enter an item name.'),
   sku: z.string().trim().min(1, 'Enter an item code.'),
   category: z.string().trim().min(1, 'Choose a category.'),
+  type: z.enum(['CONSUMABLE', 'DURABLE']),
   unit: z.string().trim().min(1, 'Enter a unit.'),
   reorderLevel: z.coerce.number().int().min(0, 'Reorder level cannot be negative.'),
 })
@@ -202,8 +203,8 @@ function ItemDialog({ close, item }: { close: () => void; item?: InventoryItem }
   const form = useForm<z.input<typeof itemSchema>, unknown, ItemInput>({
     resolver: zodResolver(itemSchema),
     defaultValues: item
-      ? { name: item.name, sku: item.sku, category: item.category, unit: item.unit, reorderLevel: item.reorderLevel }
-      : { name: '', sku: '', category: '', unit: 'each', reorderLevel: 0 },
+      ? { name: item.name, sku: item.sku, category: item.category, type: 'CONSUMABLE', unit: item.unit, reorderLevel: item.reorderLevel }
+      : { name: '', sku: '', category: '', type: 'CONSUMABLE', unit: 'each', reorderLevel: 0 },
   })
   const mutation = useMutation({
     mutationFn: (input: ItemInput) => api.saveItem(input, item?.id),
@@ -227,6 +228,12 @@ function ItemDialog({ close, item }: { close: () => void; item?: InventoryItem }
         <Field label="Item name" required error={form.formState.errors.name?.message}><Input {...form.register('name')} /></Field>
         <Field label="Item code" required error={form.formState.errors.sku?.message}><Input {...form.register('sku')} /></Field>
         <Field label="Category" required error={form.formState.errors.category?.message}><Input {...form.register('category')} /></Field>
+        <Field label="Item type" required error={form.formState.errors.type?.message}>
+          <Select {...form.register('type')}>
+            <option value="CONSUMABLE">Consumable</option>
+            <option value="DURABLE">Durable</option>
+          </Select>
+        </Field>
         <Field label="Unit" required error={form.formState.errors.unit?.message}><Input {...form.register('unit')} /></Field>
         <Field label="Reorder level" required error={form.formState.errors.reorderLevel?.message}><Input type="number" min="0" {...form.register('reorderLevel')} /></Field>
       </form>
@@ -322,12 +329,16 @@ function ItemDetailPage() {
 
 const movementSchema = z.object({
   itemId: z.string().trim().min(1, 'Enter the item ID.'),
-  type: z.enum(['RECEIVE', 'ISSUE', 'RETURN', 'ADJUST', 'TRANSFER']),
+  type: z.enum(['RECEIVE', 'ISSUE', 'RETURN', 'TRANSFER']),
   quantity: z.coerce.number().int().positive('Quantity must be greater than zero.'),
+  locationId: z.string().optional(),
   fromLocationId: z.string().optional(),
   toLocationId: z.string().optional(),
   reference: z.string().trim().min(1, 'Enter a reference.'),
 }).superRefine((movement, context) => {
+  if (movement.type !== 'TRANSFER' && !movement.locationId?.trim()) {
+    context.addIssue({ code: 'custom', path: ['locationId'], message: 'Enter the stock location ID.' })
+  }
   if (movement.type === 'TRANSFER' && !movement.fromLocationId?.trim()) {
     context.addIssue({ code: 'custom', path: ['fromLocationId'], message: 'Enter the source location ID.' })
   }
@@ -341,7 +352,7 @@ function MovementDialog({ close }: { close: () => void }) {
   const notices = useNotices()
   const form = useForm<z.input<typeof movementSchema>, unknown, MovementInput>({
     resolver: zodResolver(movementSchema),
-    defaultValues: { itemId: '', type: 'RECEIVE', quantity: 1, fromLocationId: '', toLocationId: '', reference: '' },
+    defaultValues: { itemId: '', type: 'RECEIVE', quantity: 1, locationId: '', fromLocationId: '', toLocationId: '', reference: '' },
   })
   const mutation = useMutation({
     mutationFn: (input: MovementInput) => api.createMovement(input),
@@ -363,9 +374,14 @@ function MovementDialog({ close }: { close: () => void }) {
         <Field label="Item ID" required hint="Use the item ID supplied by the inventory catalogue." error={form.formState.errors.itemId?.message}><Input {...form.register('itemId')} /></Field>
         <Field label="Movement type" required error={form.formState.errors.type?.message}>
           <Select {...form.register('type')}>
-            {['RECEIVE', 'ISSUE', 'RETURN', 'ADJUST', 'TRANSFER'].map((type) => <option key={type} value={type}>{type}</option>)}
+            {['RECEIVE', 'ISSUE', 'RETURN', 'TRANSFER'].map((type) => <option key={type} value={type}>{type}</option>)}
           </Select>
         </Field>
+        {form.watch('type') !== 'TRANSFER' && (
+          <Field label="Location ID" required error={form.formState.errors.locationId?.message}>
+            <Input {...form.register('locationId')} />
+          </Field>
+        )}
         {form.watch('type') === 'TRANSFER' && <>
           <Field label="Source location ID" required error={form.formState.errors.fromLocationId?.message}><Input {...form.register('fromLocationId')} /></Field>
           <Field label="Destination location ID" required error={form.formState.errors.toLocationId?.message}><Input {...form.register('toLocationId')} /></Field>
@@ -431,10 +447,19 @@ function LocationDetailPage() {
 
 const loanSchema = z.object({
   itemId: z.string().trim().min(1, 'Enter the item ID.'),
-  borrower: z.string().trim().min(2, 'Enter the borrower name.'),
+  borrowerUserId: z.string().optional(),
   eventId: z.string().optional(),
+  issuedFromLocationId: z.string().trim().min(1, 'Enter the issue location ID.'),
   quantity: z.coerce.number().int().positive('Quantity must be greater than zero.'),
-  dueDate: z.string().min(1, 'Select a due date.'),
+  dueAt: z.string().min(1, 'Select a due date.'),
+}).superRefine((loan, context) => {
+  if (Boolean(loan.borrowerUserId?.trim()) === Boolean(loan.eventId?.trim())) {
+    context.addIssue({
+      code: 'custom',
+      path: ['borrowerUserId'],
+      message: 'Enter exactly one borrower user ID or event ID.',
+    })
+  }
 })
 
 function LoanDialog({ close }: { close: () => void }) {
@@ -442,7 +467,7 @@ function LoanDialog({ close }: { close: () => void }) {
   const notices = useNotices()
   const form = useForm<z.input<typeof loanSchema>, unknown, LoanInput>({
     resolver: zodResolver(loanSchema),
-    defaultValues: { itemId: '', borrower: '', eventId: '', quantity: 1, dueDate: '' },
+    defaultValues: { itemId: '', borrowerUserId: '', eventId: '', issuedFromLocationId: '', quantity: 1, dueAt: '' },
   })
   const mutation = useMutation({
     mutationFn: (input: LoanInput) => api.createLoan(input),
@@ -461,10 +486,11 @@ function LoanDialog({ close }: { close: () => void }) {
       footer={<><Button variant="outline" onClick={close}>Cancel</Button><Button type="submit" form="loan-form" loading={mutation.isPending}>Check out</Button></>}>
       <form id="loan-form" className="form-stack" onSubmit={form.handleSubmit((values) => mutation.mutate(values))} noValidate>
         <Field label="Item ID" required error={form.formState.errors.itemId?.message}><Input {...form.register('itemId')} /></Field>
-        <Field label="Borrower" required error={form.formState.errors.borrower?.message}><Input {...form.register('borrower')} /></Field>
-        <Field label="Event ID (optional)" hint="Leave blank for a staff loan."><Input {...form.register('eventId')} /></Field>
+        <Field label="Borrower user ID" hint="Enter this or an event ID, but not both." error={form.formState.errors.borrowerUserId?.message}><Input {...form.register('borrowerUserId')} /></Field>
+        <Field label="Event ID" hint="Enter this or a borrower user ID, but not both."><Input {...form.register('eventId')} /></Field>
+        <Field label="Issue location ID" required error={form.formState.errors.issuedFromLocationId?.message}><Input {...form.register('issuedFromLocationId')} /></Field>
         <Field label="Quantity" required error={form.formState.errors.quantity?.message}><Input type="number" min="1" {...form.register('quantity')} /></Field>
-        <Field label="Due date" required error={form.formState.errors.dueDate?.message}><Input type="date" {...form.register('dueDate')} /></Field>
+        <Field label="Due date" required error={form.formState.errors.dueAt?.message}><Input type="date" {...form.register('dueAt')} /></Field>
       </form>
     </Dialog>
   )
@@ -653,6 +679,14 @@ function DashboardPage() {
               emptyTitle="No recent stock activity"
             />
           </Card>
+          <Card className="dashboard-recent">
+            <div className="section-title-row"><div><h2>Recent alerts</h2><p>Latest inventory alerts recorded by the application.</p></div></div>
+            {query.data.recentAlerts.length === 0
+              ? <p>No alerts recorded.</p>
+              : <ul>{query.data.recentAlerts.map((alert) => (
+                <li key={alert.id}><strong>{alert.subject}</strong> — {alert.message}</li>
+              ))}</ul>}
+          </Card>
         </>
       )}
     </>
@@ -692,20 +726,22 @@ function ReportsPage() {
 }
 
 const userSchema = z.object({
-  name: z.string().trim().min(2, 'Enter the user name.'),
+  username: z.string().trim().min(1, 'Enter a username.'),
   email: z.string().trim().email('Enter a valid email address.'),
+  password: z.string().min(8, 'Use at least 8 characters.').regex(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).+$/, 'Include uppercase, lowercase, and a digit.'),
+  fullName: z.string().trim().min(2, 'Enter the user full name.'),
   role: z.enum(['ADMIN', 'STORE_KEEPER', 'EVENTS_OFFICER', 'INSTRUCTOR']),
 })
 
 function UserDialog({ close }: { close: () => void }) {
   const queryClient = useQueryClient()
   const notices = useNotices()
-  const form = useForm<z.input<typeof userSchema>, unknown, { name: string; email: string; role: Role }>({
+  const form = useForm<z.input<typeof userSchema>, unknown, UserInput>({
     resolver: zodResolver(userSchema),
-    defaultValues: { name: '', email: '', role: 'INSTRUCTOR' },
+    defaultValues: { username: '', email: '', password: '', fullName: '', role: 'INSTRUCTOR' },
   })
   const mutation = useMutation({
-    mutationFn: (input: { name: string; email: string; role: Role }) => api.saveUser(input),
+    mutationFn: (input: UserInput) => api.saveUser(input),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['users'] })
       notices.success('User added')
@@ -717,8 +753,10 @@ function UserDialog({ close }: { close: () => void }) {
     <Dialog open onClose={close} title="Add a user" description="Create an account with the appropriate inventory role."
       side="right" footer={<><Button variant="outline" onClick={close}>Cancel</Button><Button type="submit" form="user-form" loading={mutation.isPending}>Add user</Button></>}>
       <form id="user-form" className="form-stack" onSubmit={form.handleSubmit((values) => mutation.mutate(values))} noValidate>
-        <Field label="Full name" required error={form.formState.errors.name?.message}><Input {...form.register('name')} /></Field>
+        <Field label="Username" required error={form.formState.errors.username?.message}><Input {...form.register('username')} /></Field>
         <Field label="Work email" required error={form.formState.errors.email?.message}><Input type="email" {...form.register('email')} /></Field>
+        <Field label="Temporary password" required error={form.formState.errors.password?.message}><Input type="password" autoComplete="new-password" {...form.register('password')} /></Field>
+        <Field label="Full name" required error={form.formState.errors.fullName?.message}><Input {...form.register('fullName')} /></Field>
         <Field label="Role" required error={form.formState.errors.role?.message}>
           <Select {...form.register('role')}>
             <option value="ADMIN">Admin</option>

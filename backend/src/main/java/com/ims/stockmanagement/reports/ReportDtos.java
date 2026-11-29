@@ -1,6 +1,7 @@
 package com.ims.stockmanagement.reports;
 
 import java.time.Instant;
+import java.util.List;
 
 public final class ReportDtos {
     private ReportDtos() {
@@ -11,7 +12,11 @@ public final class ReportDtos {
             long lowStock,
             long overdueLoans,
             long upcomingEvents,
-            long claimsAwaitingApproval) {
+            long claimsAwaitingApproval,
+            List<NotificationAlert> recentAlerts) {
+    }
+
+    public record NotificationAlert(Long id, String subject, String message, Instant createdAt) {
     }
 
     public record StockRow(

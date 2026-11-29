@@ -12,17 +12,56 @@ const session: Session = {
   },
 }
 
+const adaptedBackendSession: Session = {
+  accessToken: 'fresh-access-token',
+  user: {
+    id: '1',
+    name: 'Alex Admin',
+    email: 'admin@example.org',
+    role: 'ADMIN',
+  },
+}
+
+const backendSession = {
+  accessToken: 'fresh-access-token',
+  tokenType: 'Bearer',
+  expiresIn: 900,
+  user: {
+    id: 1,
+    username: 'admin',
+    email: 'admin@example.org',
+    fullName: 'Alex Admin',
+    role: 'ADMIN',
+    enabled: true,
+  },
+}
+
 describe('HttpInventoryApi authentication', () => {
+  it('sends the backend username field and adapts its token response', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(backendSession))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const client = new HttpInventoryApi()
+    const result = await client.login('admin', 'not-a-real-password')
+
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/auth/login')
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      username: 'admin',
+      password: 'not-a-real-password',
+    })
+    expect(result).toEqual(adaptedBackendSession)
+  })
+
   it('refreshes once after a 401 and retries with the new access token', async () => {
     const fetchMock = vi.fn<typeof fetch>()
     fetchMock
       .mockResolvedValueOnce(new Response(null, { status: 401 }))
-      .mockResolvedValueOnce(Response.json(session))
+      .mockResolvedValueOnce(Response.json(backendSession))
       .mockResolvedValueOnce(Response.json({
-        items: [],
+        content: [],
         page: 1,
-        pageSize: 10,
-        totalItems: 0,
+        size: 10,
+        totalElements: 0,
       }))
     vi.stubGlobal('fetch', fetchMock)
 
@@ -53,7 +92,7 @@ describe('HttpInventoryApi authentication', () => {
     await expect(client.getItems({ page: 1, pageSize: 10 })).rejects.toBeInstanceOf(ApiError)
     expect(onExpired).toHaveBeenCalledOnce()
 
-    fetchMock.mockResolvedValueOnce(Response.json({ items: [], page: 1, pageSize: 10, totalItems: 0 }))
+    fetchMock.mockResolvedValueOnce(Response.json({ content: [], page: 0, size: 10, totalElements: 0 }))
     await client.getItems({ page: 1, pageSize: 10 })
     expect(new Headers(fetchMock.mock.calls[2][1]?.headers).has('Authorization')).toBe(false)
   })
@@ -62,7 +101,7 @@ describe('HttpInventoryApi authentication', () => {
     const fetchMock = vi.fn<typeof fetch>()
     fetchMock
       .mockResolvedValueOnce(new Response(null, { status: 401 }))
-      .mockResolvedValueOnce(Response.json(session))
+      .mockResolvedValueOnce(Response.json(backendSession))
       .mockResolvedValueOnce(new Response(null, { status: 401 }))
     vi.stubGlobal('fetch', fetchMock)
 
@@ -81,5 +120,26 @@ describe('adaptPage', () => {
     expect(() => adaptPage<{ id: string }>({ items: 'not-an-array' })).toThrow(
       'The server returned a collection in an unsupported format.',
     )
+  })
+})
+
+describe('HttpInventoryApi reimbursement filtering', () => {
+  it('maps the UI pending status to the backend requested status', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({
+      content: [],
+      page: 0,
+      size: 10,
+      totalElements: 0,
+      totalPages: 0,
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await new HttpInventoryApi().getClaims({
+      page: 1,
+      pageSize: 10,
+      status: 'PENDING',
+    })
+
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/reimbursements?page=0&size=10&status=REQUESTED')
   })
 })

@@ -7,6 +7,11 @@ plugins {
 group = 'com.ims'
 version = '1.0.0'
 
+def backendBuildDir = providers.gradleProperty('backendBuildDir')
+if (backendBuildDir.isPresent()) {
+    layout.buildDirectory.set(file(backendBuildDir.get()))
+}
+
 java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(21)

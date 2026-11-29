@@ -2,7 +2,7 @@ spring:
   application:
     name: steamlabs-inventory
   datasource:
-    url: ${DB_URL:jdbc:mysql://localhost:3306/steamlabs_inventory}
+    url: ${DB_URL:jdbc:mysql://localhost:3306/inventory_management_db}
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
   jpa:
@@ -32,6 +32,13 @@ spring:
           auth: ${MAIL_SMTP_AUTH:false}
           starttls:
             enable: ${MAIL_SMTP_STARTTLS:false}
+app:
+  security:
+    dev-auth-bypass: false
+    cors:
+      allowed-origins: ${CORS_ALLOWED_ORIGINS:}
+  notifications:
+    email-enabled: ${MAIL_ENABLED:false}
 
 server:
   port: ${PORT:8080}
@@ -55,7 +62,6 @@ security:
     secret: ${JWT_SECRET}
     access-token-minutes: 15
     refresh-token-days: 7
-  frontend-origin: ${FRONTEND_ORIGIN:}
 
 springdoc:
   api-docs:

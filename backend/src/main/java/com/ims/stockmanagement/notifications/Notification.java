@@ -45,6 +45,12 @@ public class Notification {
     void onCreate() { createdAt = Instant.now(); }
 
     public Long getId() { return id; }
+    public String getRecipient() { return recipient; }
+    public String getChannel() { return channel; }
+    public String getSubject() { return subject; }
+    public String getMessage() { return message; }
+    public NotificationStatus getStatus() { return status; }
+    public Instant getCreatedAt() { return createdAt; }
     public void markSent() { status = NotificationStatus.SENT; }
     public void markFailed() { status = NotificationStatus.FAILED; }
 }

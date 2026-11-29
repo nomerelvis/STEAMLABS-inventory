@@ -14,11 +14,23 @@ interface AuthContextValue {
   user: User | null
   loading: boolean
   error: string | null
-  signIn(email: string, password: string): Promise<void>
+  authBypass: boolean
+  signIn(username: string, password: string): Promise<void>
   signOut(): Promise<void>
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
+
+const devAuthBypass = import.meta.env.DEV && import.meta.env.VITE_DEV_AUTH_BYPASS === 'true'
+const devSession: Session = {
+  accessToken: '',
+  user: {
+    id: 'local-dev-admin',
+    name: 'Local development admin',
+    email: 'admin@localhost',
+    role: 'ADMIN',
+  },
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
@@ -27,6 +39,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true
+    if (devAuthBypass) {
+      setSession(devSession)
+      setLoading(false)
+      return () => {
+        active = false
+      }
+    }
+
     api.setSessionExpiredHandler(() => {
       if (active) setSession(null)
     })
@@ -51,9 +71,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const signIn = useCallback(async (email: string, password: string) => {
+  const signIn = useCallback(async (username: string, password: string) => {
     setError(null)
-    const nextSession = await api.login(email, password)
+    const nextSession = await api.login(username, password)
     api.setSession(nextSession)
     setSession(nextSession)
   }, [])
@@ -72,6 +92,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     user: session?.user ?? null,
     loading,
     error,
+    authBypass: devAuthBypass,
     signIn,
     signOut,
   }), [session, loading, error, signIn, signOut])

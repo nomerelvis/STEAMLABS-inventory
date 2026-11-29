@@ -6,6 +6,7 @@ import com.ims.stockmanagement.common.ApiException;
 import com.ims.stockmanagement.common.PageResponse;
 import com.ims.stockmanagement.events.EventRepository;
 import com.ims.stockmanagement.events.InventoryEvent;
+import com.ims.stockmanagement.notifications.NotificationService;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
@@ -17,12 +18,15 @@ public class ReimbursementService {
     private final ReimbursementRepository claims;
     private final AppUserRepository users;
     private final EventRepository events;
+    private final NotificationService notifications;
 
     public ReimbursementService(
-            ReimbursementRepository claims, AppUserRepository users, EventRepository events) {
+            ReimbursementRepository claims, AppUserRepository users, EventRepository events,
+            NotificationService notifications) {
         this.claims = claims;
         this.users = users;
         this.events = events;
+        this.notifications = notifications;
     }
 
     @Transactional
@@ -34,6 +38,7 @@ public class ReimbursementService {
         Reimbursement claim = claims.save(new Reimbursement(
                 event, request.claimantName().trim(), request.claimantReference(),
                 request.category(), request.amount(), request.currency(), requester, request.receiptPath()));
+        notifications.claimStatus(requester.getEmail(), claim.getId(), claim.getStatus().name());
         return ReimbursementDtos.ClaimResponse.from(claim);
     }
 
@@ -60,6 +65,7 @@ public class ReimbursementService {
         AppUser user = requireActor(actor);
         ensureNotOwnClaim(claim, user);
         transition(() -> claim.approve(user));
+        notifications.claimStatus(claim.getRequestedBy().getEmail(), claim.getId(), claim.getStatus().name());
         return ReimbursementDtos.ClaimResponse.from(claim);
     }
 
@@ -70,6 +76,7 @@ public class ReimbursementService {
         AppUser user = requireActor(actor);
         ensureNotOwnClaim(claim, user);
         transition(() -> claim.reject(user, request.reason().trim()));
+        notifications.claimStatus(claim.getRequestedBy().getEmail(), claim.getId(), claim.getStatus().name());
         return ReimbursementDtos.ClaimResponse.from(claim);
     }
 
@@ -79,6 +86,7 @@ public class ReimbursementService {
         Reimbursement claim = requireClaim(id);
         AppUser user = requireActor(actor);
         transition(() -> claim.markPaid(user, request.paymentReference().trim()));
+        notifications.claimStatus(claim.getRequestedBy().getEmail(), claim.getId(), claim.getStatus().name());
         return ReimbursementDtos.ClaimResponse.from(claim);
     }
 

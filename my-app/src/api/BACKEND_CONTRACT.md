@@ -1,47 +1,116 @@
-# Frontend backend contract
+# Backend API contract
 
-The React app expects the Spring Boot service at `/api/v1` through the Vite
-development proxy (`http://localhost:8080`). No backend implementation or API
-schema was present when this frontend was built. The route names and JSON
-shapes below are the frontend adapter contract and must be checked against the
-backend before integration. Update `apiRoutes` and the response types/adapters
-in this directory if the backend differs.
+The React app calls the Spring Boot API under `/api/v1`. During development,
+Vite proxies `/api` to `http://localhost:8080`. All API endpoints below use
+JSON unless a report is explicitly requested as CSV. Paginated endpoints
+accept zero-based `page` and `size` (default `0` and `20`) and return:
+
+```json
+{
+  "content": [],
+  "page": 0,
+  "size": 20,
+  "totalElements": 0,
+  "totalPages": 0
+}
+```
+
+The frontend adapts this to its one-based `Page<T>` representation. Requests
+are authenticated with a bearer access token; refresh uses an HTTP-only
+`refreshToken` cookie. Backend role checks are authoritative.
 
 ## Authentication
 
-- `POST /auth/login` accepts `{ "email": string, "password": string }` and
-  returns `{ "accessToken": string, "user": User }`.
-- `POST /auth/refresh` uses a secure refresh cookie and returns the same
-  session shape. It is called once after a `401`; the original request is
-  retried once. The access token stays in memory.
-- `POST /auth/logout` invalidates the refresh cookie.
-- `User` is `{ id, name, email, role }`; role is `ADMIN`, `STORE_KEEPER`,
-  `EVENTS_OFFICER`, or `INSTRUCTOR`.
+- `POST /auth/login`: `{ "username": string, "password": string }`.
+  Returns `{ accessToken, tokenType, expiresIn, user }`; `user` contains
+  `{ id, username, email, fullName, role, enabled }`.
+- `POST /auth/refresh`: no JSON body; uses the refresh cookie and returns the
+  same token response.
+- `POST /auth/logout`: no JSON body; invalidates and expires the refresh cookie.
 
-## Inventory and operations
+The frontend login form and API both require the account username; email is
+not accepted as a substitute.
 
-Collection endpoints accept `page`, `pageSize`, and optional `search` and
-`status` query parameters. Collection responses use
-`{ items: T[], page, pageSize, totalItems }`.
+## Inventory and stock
 
-- `GET /dashboard`
-- `GET /items`, `GET /items/{id}`, `POST /items`, `PUT /items/{id}`,
-  `POST /items/{id}/archive`
-- `GET /stock/movements`, `POST /stock/movements`. A movement includes an
-  item ID, movement type, positive quantity, reference, and source/destination
-  location IDs for transfers. Stock is never updated directly by this UI.
-- `GET /locations`, `GET /locations/{id}`. Detail contains the location and
-  stock items assigned there.
-- `GET /loans`, `POST /loans`, `POST /loans/{id}/check-in`
-- `GET /events`, `GET /events/{id}`. Event detail includes its equipment plan.
-- `GET /reimbursements`, `POST /reimbursements/{id}/approve`,
-  `POST /reimbursements/{id}/reject`, `POST /reimbursements/{id}/pay`.
-  The pay request contains a payment reference only. The frontend must never
-  handle bank or mobile-money account details.
-- `GET /reports/inventory.csv` returns `text/csv`.
-- `GET /admin/users`, `POST /admin/users`, `GET /admin/audit`
+- `GET /items?page=&size=&sort=&search=` returns paginated item DTOs:
+  `{ id, name, sku, type, unit, reorderLevel, photoPath, active, categoryId,
+  categoryName, supplierId, supplierName }`. `GET /items/{id}` returns one.
+- `POST /items` and `PUT /items/{id}` accept
+  `{ name, sku, type, unit, reorderLevel, photoPath?, categoryId?, supplierId? }`.
+  The frontend resolves or creates a category from its category-name field.
+- `PUT /items/{id}/archive` archives an item and returns `204`.
+- `GET /items/low-stock` returns stock-level DTOs.
+- `GET /categories?page=&size=` and `POST /categories` accept
+  `{ name, description? }`; `PUT /categories/{id}` has the same body.
+- `GET /suppliers?page=&size=` and `POST /suppliers` accept
+  `{ name, description?, contactDetails? }`; `PUT /suppliers/{id}` has the
+  same body.
+- `GET /locations?page=&size=` and `GET /locations/{id}` return
+  `{ id, name, type, county, active }`. `POST /locations` and
+  `PUT /locations/{id}` accept `{ name, type, county?, active? }`.
+  `GET /locations/{id}/stock` returns a list of stock-level DTOs:
+  `{ itemId, itemName, sku, locationId, locationName, quantity, reorderLevel }`.
+- `GET /stock/movements?page=&size=&itemId=` returns a page of movement DTOs:
+  `{ id, itemId, itemName, fromLocationId, toLocationId, type, quantity,
+  adjustmentDirection, unitCost, referenceId, reason, performedById, createdAt }`.
+- `GET /stock/levels?page=&size=&locationId=` returns paginated stock-level
+  DTOs with the fields listed above.
+- `POST /stock/receive` accepts
+  `{ itemId, locationId, quantity, unitCost?, referenceId?, notes? }`.
+- `POST /stock/issue` and `/stock/return` accept
+  `{ itemId, locationId, quantity, referenceId?, notes? }`.
+- `POST /stock/adjust` accepts
+  `{ itemId, locationId, quantity, direction: "INCREASE" | "DECREASE",
+  reason, referenceId? }`.
+- `POST /stock/transfer` accepts
+  `{ itemId, fromLocationId, toLocationId, quantity, referenceId?, notes? }`.
+  Stock-changing operations return a movement DTO and use `201`.
 
-The current UI expects camelCase JSON fields matching the interfaces in
-`types.ts` (for example `reorderLevel`, `createdAt`, and `equipmentPlan`).
-Backend role checks remain authoritative; route guards and hidden actions are
-only user-interface controls.
+## Loans and events
+
+- `GET /loans?page=&size=` and `GET /loans/overdue?page=&size=` return pages
+  of loan DTOs. `POST /loans` accepts
+  `{ itemId, assetUnitId?, quantity, borrowerUserId?, eventId?, dueAt,
+  issuedFromLocationId }`. Provide an event ID or borrower ID as appropriate.
+- `POST /loans/{id}/return` optionally accepts
+  `{ condition?, returnedToLocationId? }` and returns a loan DTO.
+- `GET /assets` returns a list of asset DTOs.
+  `POST /assets` accepts `{ itemId, assetTag, condition }`.
+- `GET /events?page=&size=` returns event DTOs.
+  `POST /events` and `PUT /events/{id}` accept
+  `{ name, type, startsAt, endsAt, venue, county?, organiser, status? }`.
+- `GET /events/{id}` returns `{ event, equipment }`.
+  `GET /events/{id}/equipment` returns equipment DTOs.
+  `POST /events/{id}/equipment` accepts `{ itemId, plannedQuantity }`.
+  `POST /events/{id}/close` optionally accepts
+  `{ overrideOutstanding?, reason? }`.
+
+## Reimbursements, users, audit, and reports
+
+- `GET /reimbursements?page=&size=&status=&eventId=` returns claim pages.
+  `POST /reimbursements` accepts
+  `{ eventId, claimantName, claimantReference?, category, amount, currency,
+  receiptPath? }`.
+- `PUT /reimbursements/{id}/approve` has no body.
+  `PUT /reimbursements/{id}/reject` accepts `{ reason }`.
+  `PUT /reimbursements/{id}/mark-paid` accepts `{ paymentReference }`.
+- `GET /users?page=&size=&sort=` returns pages of user summaries.
+  `POST /users` accepts `{ username, email, password, fullName, role }`.
+  `GET /users/{id}`, `PUT /users/{id}` (body `{ email, fullName }`),
+  `PUT /users/{id}/role` (body `{ role }`), and
+  `PUT /users/{id}/enabled` (body `{ enabled }`) are admin operations.
+  `GET /users/me` and `PUT /users/me` (body `{ email, fullName }`) access
+  the current user's profile.
+- `GET /audit-logs?page=&size=` returns paginated audit entries.
+- `GET /dashboard/summary` returns
+  `{ totalItems, lowStock, overdueLoans, upcomingEvents,
+  claimsAwaitingApproval, recentAlerts }`.
+- `GET /reports/stock?format=json|csv`, `/reports/loans?format=json|csv`,
+  `/reports/events/{id}?format=json|csv`, and
+  `/reports/reimbursements?format=json|csv` return report data.
+  Loan and reimbursement reports also accept `from`, `to`, and `status`.
+
+The UI's item summary quantity is not a field in the item response; on-hand
+balances come from the stock-level endpoints. The frontend does not expose
+every backend endpoint (for example supplier and asset management).
